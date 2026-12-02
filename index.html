@@ -486,6 +486,7 @@ tr:last-child td{border-bottom:none}tr:hover td{background:#F8FAFF}
   <div class="mob" style="max-width:900px">
     <div class="moh"><span class="mot" id="mo-r-t">Registrar Gastos</span><button class="mox" onclick="closeMo('mo-report')">×</button></div>
     <div class="mob2">
+      <div id="r-rej" style="display:none"></div>
       <div class="fg2" style="margin-bottom:18px">
         <div><label class="flb">Mes</label><select class="fse" id="r-mo"><option value="1">Enero</option><option value="2">Febrero</option><option value="3">Marzo</option><option value="4">Abril</option><option value="5">Mayo</option><option value="6">Junio</option><option value="7">Julio</option><option value="8">Agosto</option><option value="9">Septiembre</option><option value="10">Octubre</option><option value="11">Noviembre</option><option value="12">Diciembre</option></select></div>
         <div><label class="flb">Año</label><input class="fin" type="number" id="r-yr" value="2026" min="2024" max="2030"/></div>
@@ -1282,6 +1283,7 @@ async function loadMyR(){
         <td>${sbadge(r.status)}</td>
         <td style="white-space:nowrap">
           ${r.status==='borrador'?`<button class="btn bsky btn-sm" onclick="editRep('${r.id}')">Editar</button>`:''}
+          ${r.status==='rechazado'?`<button class="btn bsky btn-sm" onclick="editRep('${r.id}')">Corregir</button>`:''}
           <button class="btn bgh btn-sm" onclick="viewRep('${r.id}')">Ver</button>
           ${r.status==='borrador'?`<button class="btn berr btn-sm" style="margin-left:4px" onclick="delRep('${r.id}','${MON[r.period_month]} ${r.period_year}')">🗑️</button>`:''}
         </td></tr>`;
@@ -1296,6 +1298,7 @@ async function loadMyR(){
         ${viols>0?`<div style="margin-bottom:6px"><span class="badge" style="background:#FEF9C3;color:#854D0E">⚠️ ${viols} alerta(s) de política</span></div>`:''}
         <div class="mact">
           ${r.status==='borrador'?`<button class="btn bsky" onclick="editRep('${r.id}')">Editar</button>`:''}
+          ${r.status==='rechazado'?`<button class="btn bsky" onclick="editRep('${r.id}')">Corregir</button>`:''}
           <button class="btn bgh" onclick="viewRep('${r.id}')">Ver detalle</button>
           ${r.status==='borrador'?`<button class="btn berr" onclick="delRep('${r.id}','${MON[r.period_month]} ${r.period_year}')">🗑️ Eliminar</button>`:''}
         </div></div>`;
@@ -1326,7 +1329,8 @@ function setRC(v){
 function officeTabs(){const tabs=document.querySelectorAll('#mo-report .tabs .tab');tabs.forEach(t=>{const h=(t.getAttribute('onclick')||'').includes("'t-h'");if(h)t.style.display=isOffice()?'none':''})}
 function openNewRep(){
   officeTabs();
-  CRid=null;CR_ORIG=null;EL=[];HL=[];TR=[];TRS=null;RC=CU.country;RQ.savedHere={};loadMyReqs().then(()=>{rEL();rHL();renderViolations()});
+  CRid=null;CR_ORIG=null;EL=[];HL=[];TR=[];TRS=null;RC=CU.country;
+  {const rb=document.getElementById('r-rej');if(rb){rb.style.display='none';rb.innerHTML=''}}RQ.savedHere={};loadMyReqs().then(()=>{rEL();rHL();renderViolations()});
   const _ct=document.getElementById('r-ct');if(_ct){_ct.value=['Honduras','El Salvador','Europa','Internacional'].includes(RC)?RC:'Honduras';_ct.disabled=false;if(_ct.value!==RC)RC=_ct.value}
   document.getElementById('mo-r-t').textContent='Registrar Gastos del Período';
   const n=new Date();
@@ -1356,7 +1360,15 @@ async function editRep(id){
     document.getElementById('r-adv').value=r.advance_amount||0;
     const cur=rcur();
     document.getElementById('adv-sym').textContent=SYM[cur]||'';
-    EL=await sb(`expense_items?report_id=eq.${id}&order=expense_date.asc`);EL.forEach(l=>l._saved=l.amount);
+    EL=await sb(`expense_items?report_id=eq.${id}&order=expense_date.asc`);
+    // La foto del tablero y su lectura ya guardadas: el aprobador debe seguir viendo la comparación
+    EL.forEach(l=>{l._saved=l.amount;if(l.odometer_ocr!=null)l.odo_ocr=+l.odometer_ocr});
+    const motivo=(r.district_comments||r.general_comments||'').trim();
+    const rb=document.getElementById('r-rej');
+    if(r.status==='rechazado'){
+      rb.style.display='block';
+      rb.innerHTML=`<div class="viol-box critical" style="margin-bottom:14px"><div class="viol-title critical">Liquidación rechazada${motivo?': '+esc(motivo):''}</div><div style="font-size:12px">Corrige lo necesario y vuelve a enviarla. No creés una liquidación nueva: esta misma se reenvía.${EL.some(l=>l.category==='combustible'&&l.odometer_image_url)?'<br>Si el rechazo fue por el kilometraje, abre la foto del tablero y toma de ahí el número, no el que está escrito.':''}</div></div>`;
+    }else{rb.style.display='none';rb.innerHTML=''}
     HL=(await sb(`hcp_attentions?report_id=eq.${id}&order=attention_date.asc`)).map(h=>normH({...h,_saved:h.amount}));
     await loadMyReqs();rqSavedHere();
     await loadTrips(id);
@@ -2005,7 +2017,11 @@ async function saveRep(status){
     let rid=CRid;
     const rData={user_id:CU.id,period_month:month,period_year:year,country:rcountry(),currency:cur,total_amount:total,advance_amount:adv,balance_amount:balance,policy_violations:viols,cycle,updated_at:new Date().toISOString()};
     if(!rid){const r=await sb('expense_reports',{method:'POST',body:{...rData,status:'borrador'}});rid=r[0].id;CRid=rid;}
-    else{await sb(`expense_items?report_id=eq.${rid}`,{method:'DELETE',prefer:'return=minimal'});await sb(`hcp_attentions?report_id=eq.${rid}`,{method:'DELETE',prefer:'return=minimal'});}
+    else{
+      // Las líneas de una liquidación solo se pueden reescribir si está en borrador (política de la base).
+      // Una rechazada que se corrige pasa a borrador aquí; más abajo queda en el estado que elija el colaborador.
+      if(CR_ORIG&&CR_ORIG.st==='rechazado')await sb(`expense_reports?id=eq.${rid}`,{method:'PATCH',prefer:'return=minimal',body:{status:'borrador'}});
+      await sb(`expense_items?report_id=eq.${rid}`,{method:'DELETE',prefer:'return=minimal'});await sb(`hcp_attentions?report_id=eq.${rid}`,{method:'DELETE',prefer:'return=minimal'});}
     for(const l of EL){if(l.category==='combustible'&&l.odo_preview&&!l.odometer_image_url)l.odometer_image_url=await uploadReceipt(rid,{img_preview:l.odo_preview,vendor:'tablero'})}
     for(const l of EL){
       if(l.no_invoice){
@@ -2021,7 +2037,9 @@ async function saveRep(status){
     }
     if(HL.length)await sb('hcp_attentions',{method:'POST',prefer:'return=minimal',body:HL.map(h=>({ocr_amount:h.ocr_amount??null,report_id:rid,request_id:h.request_id||null,payment_method:pm(h),attention_date:h.attention_date,hcp_name:h.hcp_name||'—',hcp_type:h.hcp_type,specialty:h.specialty,institution:h.institution,city:h.city,activity_type:h.activity_type,amount:parseFloat(h.amount)||0,notes:h.notes,vendor:h.vendor||null,invoice_number:h.invoice_number||null,invoice_image_url:h.invoice_image_url||null,event_image_url:h.event_image_url||null,attendees:h.attendees.filter(a=>(a.name||'').trim())}))});
     await saveTrips(rid);
-    await sb(`expense_reports?id=eq.${rid}`,{method:'PATCH',prefer:'return=minimal',body:{...rData,status}});
+    // Una rechazada que se corrige y reenvía no debe arrastrar el comentario del rechazo anterior
+    const limpiar=(CR_ORIG&&CR_ORIG.st==='rechazado'&&status==='enviado')?{district_comments:null,general_comments:null}:{};
+    await sb(`expense_reports?id=eq.${rid}`,{method:'PATCH',prefer:'return=minimal',body:{...rData,...limpiar,status}});
     // Si se corrigió una liquidación ya exportada, vuelve a quedar pendiente de exportar (no bloquea el guardado si falla)
     try{await sb(`expense_reports?id=eq.${rid}&exported_at=not.is.null`,{method:'PATCH',prefer:'return=minimal',body:{exported_at:null}})}catch(_){console.warn('No se pudo limpiar exported_at')}
     closeMo('mo-report');
