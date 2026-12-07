@@ -1974,10 +1974,14 @@ async function saveRepRun(status){
   }
   // Combustible: la misma factura no puede liquidarse dos veces (otras liquidaciones no rechazadas o esta misma)
   if(status==='enviado'&&EL.some(l=>l.category==='combustible')){
-    const nf=s=>String(s||'').toUpperCase().replace(/[^0-9A-Z]/g,'').replace(/^0+/,'');
+    const nf0=s=>String(s||'').toUpperCase().replace(/[^0-9A-Z]/g,'').replace(/^0+/,'');
+    // La lectura de la foto confunde letras y ceros en la serie (PC01 vs P001): se compara también el correlativo final
+    const corr=s=>{const m=String(s||'').match(/(\d{5,})\D*$/);return m?m[1].replace(/^0+/,''):''};
+    const nf=s=>nf0(s);
+    const same=(a,b)=>(nf0(a.invoice_number)&&nf0(a.invoice_number)===nf0(b.invoice_number))||(corr(a.invoice_number)&&corr(a.invoice_number)===corr(b.invoice_number)&&Math.abs((parseFloat(a.amount)||0)-(parseFloat(b.amount)||0))<0.01);
     const mine=EL.map((l,k)=>({l,k})).filter(x=>x.l.category==='combustible');
     for(let a=0;a<mine.length;a++)for(let b=a+1;b<mine.length;b++){const x=mine[a].l,y=mine[b].l;
-      if(nf(x.invoice_number)&&nf(x.invoice_number)===nf(y.invoice_number)){toast('Líneas '+(mine[a].k+1)+' y '+(mine[b].k+1)+': es la misma factura de combustible ('+x.invoice_number+'). Elimina la repetida','err');return}}
+      if(same(x,y)){toast('Líneas '+(mine[a].k+1)+' y '+(mine[b].k+1)+': es la misma factura de combustible ('+x.invoice_number+'). Elimina la repetida','err');return}}
     let prev=[];
     try{const ds=mine.map(x=>x.l.expense_date).filter(Boolean).sort();
       const reps=(await sb(`expense_reports?user_id=eq.${CU.id}&status=neq.rechazado&select=id,period_month,period_year`)).filter(r=>r.id!==CRid);
@@ -1985,7 +1989,7 @@ async function saveRepRun(status){
     }catch(_){toast('No se pudo verificar si la factura de combustible ya fue liquidada. Revisa tu conexión e intenta de nuevo','err');return}
     const donde=i=>i.rep?MON[i.rep.period_month]+' '+i.rep.period_year:'otra liquidación';
     for(const {l,k} of mine){
-      const f=nf(l.invoice_number);const d=f&&prev.find(i=>nf(i.invoice_number)===f);
+      const d=prev.find(i=>same(l,i));
       if(d){toast('Línea '+(k+1)+': la factura '+l.invoice_number+' ya está en tu liquidación de '+donde(d)+' ('+d.expense_date+'). No se puede liquidar dos veces','err');return}}
     const odoRep=[];
     for(const {l,k} of mine){const km=parseFloat(l.odometer_km);if(!(km>=0))continue;
