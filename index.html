@@ -1906,7 +1906,15 @@ function fueraDePeriodo(){
 }
 
 // ── SAVE ──
+// Evita que dos toques seguidos (o Guardar + Enviar) corran a la vez: duplicaban las líneas de la liquidación
+let SAVING_REP=false;
 async function saveRep(status){
+  if(SAVING_REP)return;
+  SAVING_REP=true;
+  const btns=[...document.querySelectorAll('#mo-report button[onclick^="saveRep"]')];btns.forEach(b=>b.disabled=true);
+  try{await saveRepRun(status)}finally{SAVING_REP=false;btns.forEach(b=>b.disabled=false)}
+}
+async function saveRepRun(status){
   {const aj=ajustarPeriodo();if(aj)toast('📅 Período ajustado a las fechas de tus gastos: '+aj,'ok')}
   const month=parseInt(vv('r-mo')),year=parseInt(vv('r-yr')),cycle=vv('r-cycle');
   // Gastos sin factura: siempre válidos antes de guardar
@@ -1957,6 +1965,12 @@ async function saveRep(status){
     for(let q=1;q<fuel.length;q++){
       if(odoU(fuel[q].l)===odoU(fuel[q-1].l)&&parseFloat(fuel[q].l.odometer_km)<parseFloat(fuel[q-1].l.odometer_km)){toast('Línea '+(fuel[q].k+1)+': el KM ('+fuel[q].l.odometer_km+') es menor que el de una carga anterior ('+fuel[q-1].l.odometer_km+'). Revisa fechas y kilometraje','err');return}
     }
+  }
+  // Cualquier categoría: la misma factura con el mismo monto dos veces en esta liquidación es casi seguro un duplicado
+  if(status==='enviado'){
+    const nf=s=>String(s||'').toUpperCase().replace(/[^0-9A-Z]/g,'').replace(/^0+/,'');const rep=[];
+    EL.forEach((x,a)=>EL.forEach((y,b)=>{if(b>a&&x.category!=='combustible'&&nf(x.invoice_number)&&nf(x.invoice_number)===nf(y.invoice_number)&&(parseFloat(x.amount)||0)===(parseFloat(y.amount)||0))rep.push('• Líneas '+(a+1)+' y '+(b+1)+': factura '+x.invoice_number+' por '+fmt(parseFloat(x.amount)||0,rcur()))}));
+    if(rep.length&&!confirm('🧾 Factura repetida en esta liquidación:\n'+rep.join('\n')+'\n\nSi es la misma, elimina la repetida antes de enviar. ¿Son gastos distintos y quieres enviar así?'))return;
   }
   // Combustible: la misma factura no puede liquidarse dos veces (otras liquidaciones no rechazadas o esta misma)
   if(status==='enviado'&&EL.some(l=>l.category==='combustible')){
@@ -3150,8 +3164,12 @@ async function loadReqs(){
     else if(RQ.tab==='aprobar')q+='&status=in.(enviado,aprobado_distrito)';
     else if(RQ.tab==='pagar')q+='&status=eq.aprobado&payment_mode=in.(anticipo,proveedor)&paid_at=is.null';
     else{q+='&status=neq.borrador';if(RQ.month){const[a,b]=rqMonthRange(RQ.month);q+=`&or=(and(event_date.gte.${a},event_date.lt.${b}),and(event_date.is.null,created_at.gte.${a},created_at.lt.${b}))`}else q+='&limit=500';if(RQ.filter)q+=`&status=eq.${RQ.filter}`;if(RQ.aud)q+=`&audience=eq.${RQ.aud}`}
-    let rows=await sb(q);
-    if(RQ.tab==='aprobar')rows=rows.filter(canApReq);
+    let rows=await sb(q),waiting=[];
+    if(RQ.tab==='aprobar'){
+      // Gerencia General también ve, solo para seguimiento, lo que aún espera al jefe inmediato
+      if(CU.role==='gerente_general')waiting=rows.filter(r=>!canApReq(r)&&r.status==='enviado'&&r.user_id!==CU.id);
+      rows=rows.filter(canApReq);
+    }
     RQ.list=rows;
     RQ.use=await rqUsage(rows.filter(r=>['aprobado','cerrada'].includes(r.status)).map(r=>r.id));
     // resumen
@@ -3176,8 +3194,9 @@ async function loadReqs(){
     }else if(RQ.tab==='mias'){
       sum.innerHTML=`<div style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:var(--rs);padding:10px 12px;margin-bottom:12px;font-size:13px;color:#1E3A8A">Las solicitudes se piden, corrigen y envían desde <a href="${PLAN_URL}" target="_blank" rel="noopener"><strong>Plan de Acción</strong></a> (one to one, mesas redondas, solicitudes puntuales, patrocinios y congresos), <strong>antes</strong> de gastar. Aquí ves su estado y, cuando estén aprobadas, ligas tus facturas en la liquidación. Gira, combustible y parqueo no necesitan solicitud. Cuando te la aprueben, liga tus facturas a la solicitud en tu liquidación.</div>`;
     }else sum.innerHTML='';
-    if(!rows.length){box.innerHTML=`<div class="card"><div class="cb"><div class="empty"><h3>${RQ.tab==='aprobar'?'Todo al día':RQ.tab==='pagar'?'Nada por pagar':'Sin solicitudes'}</h3><p>${RQ.tab==='mias'?'Pide tus solicitudes desde Plan de Acción':''}</p></div></div></div>`;ldr(false);updBadges();return}
-    box.innerHTML=rows.map(rqCard).join('');
+    const waitHtml=waiting.length?`<div style="margin:18px 0 8px;font-size:13px;font-weight:800;color:var(--soft)">⏳ Esperando al jefe inmediato (${waiting.length}) · solo seguimiento</div>`+waiting.map(rqCard).join(''):'';
+    if(!rows.length){box.innerHTML=`<div class="card"><div class="cb"><div class="empty"><h3>${RQ.tab==='aprobar'?'Todo al día':RQ.tab==='pagar'?'Nada por pagar':'Sin solicitudes'}</h3><p>${RQ.tab==='mias'?'Pide tus solicitudes desde Plan de Acción':''}</p></div></div></div>`+waitHtml;ldr(false);updBadges();return}
+    box.innerHTML=rows.map(rqCard).join('')+waitHtml;
   }catch(e){toast('Error: '+e.message,'err')}
   ldr(false);updBadges();
 }
@@ -3408,7 +3427,13 @@ async function doReqAp(){
 // ── En la liquidación: ligar facturas a solicitudes aprobadas ──
 async function loadMyReqs(){
   RQ.mine=[];RQ.mineUse={};
-  try{RQ.mine=await sb(`expense_requests?user_id=eq.${CU.id}&status=eq.aprobado&select=id,folio,title,amount,approved_amount,currency,tipo&order=folio.desc`);RQ.mineUse=await rqUsage(RQ.mine.map(q=>q.id))}catch(_){}
+  try{
+    // Jefe inmediato y Gerencia pueden liquidar con su tarjeta un evento de la solicitud de un visitador:
+    // la inversión sigue en la solicitud (y el médico) del visitador; el gasto lo liquida quien pagó.
+    const team=MGR.includes(CU.role)||CU.role==='gerente_general';
+    RQ.mine=await sb(`expense_requests?${team?'':`user_id=eq.${CU.id}&`}status=eq.aprobado&select=id,user_id,folio,title,amount,approved_amount,currency,tipo,expense_profiles!expense_requests_user_id_fkey(full_name)&order=folio.desc`);
+    RQ.mine.sort((a,b)=>(b.user_id===CU.id)-(a.user_id===CU.id));
+    RQ.mineUse=await rqUsage(RQ.mine.map(q=>q.id))}catch(_){}
 }
 function rqSavedHere(){ // lo que esta misma liquidación ya tenía guardado (para no contarlo dos veces)
   RQ.savedHere={};[...EL,...HL].forEach(l=>{if(l.request_id&&l._saved)RQ.savedHere[l.request_id]=(RQ.savedHere[l.request_id]||0)+(parseFloat(l._saved)||0)});
@@ -3424,7 +3449,7 @@ function rqSel(arr,i){
     <select class="fse ${l.request_id?'':'over'}" onchange="${arr}[${i}].request_id=this.value||null;${arr==='HL'?'rHL()':'rEL()'};renderViolations()">
       <option value="">${opts.length?'— elegir la solicitud que cubre este gasto —':'No tienes solicitudes aprobadas en '+cur}</option>
       ${known?`<option value="${l.request_id}" selected>Solicitud ya ligada (cerrada o de otro estado)</option>`:''}
-      ${opts.map(q=>{const left=rqLeft(q);return`<option value="${q.id}" ${l.request_id===q.id?'selected':''}>${rqCode(q)} · ${esc(q.title).slice(0,50)} · quedan ${fmt(left,cur)}</option>`}).join('')}
+      ${opts.map(q=>{const left=rqLeft(q),de=q.user_id&&q.user_id!==CU.id?' · de '+esc(q.expense_profiles?.full_name||'otro colaborador'):'';return`<option value="${q.id}" ${l.request_id===q.id?'selected':''}>${rqCode(q)}${de} · ${esc(q.title).slice(0,45)} · quedan ${fmt(left,cur)}</option>`}).join('')}
     </select>${l.request_id&&!known?(()=>{const q=RQ.mine.find(x=>x.id===l.request_id);const left=q?rqLeft(q):0;return left< -0.004?`<div style="font-size:11px;color:var(--err);margin-top:3px">Supera lo aprobado en ${fmt(-left,cur)}</div>`:''})():''}</div>`;
 }
 function rqViolations(){
@@ -3442,10 +3467,10 @@ async function rqReportHtml(items,hcps,cur){
   const sinSol=items.filter(i=>RQ_CATS.includes(i.category)&&!i.request_id).length+hcps.filter(h=>!h.request_id).length;
   if(!need&&!ids.length)return'';
   let reqs=[],use={};
-  if(ids.length){try{reqs=await sb(`expense_requests?id=in.(${ids.join(',')})&select=id,folio,title,amount,approved_amount,currency,status,tipo`);use=await rqUsage(ids)}catch(_){}}
+  if(ids.length){try{reqs=await sb(`expense_requests?id=in.(${ids.join(',')})&select=id,folio,title,amount,approved_amount,currency,status,tipo,expense_profiles!expense_requests_user_id_fkey(full_name)`);use=await rqUsage(ids)}catch(_){}}
   return`<div class="card" style="margin-bottom:12px"><div class="ch"><span class="ctitle">📝 Solicitudes que respaldan estos gastos</span></div><div class="cb">
     ${sinSol?`<div style="padding:8px 10px;border-radius:var(--rs);background:#FEF2F2;color:#991B1B;font-size:13px;margin-bottom:8px"><strong>⚠️ ${sinSol} gasto(s) sin solicitud aprobada</strong> (representación, atenciones a médicos u operativos)</div>`:''}
-    ${reqs.map(q=>{const here=[...items,...hcps].filter(x=>x.request_id===q.id).reduce((s,x)=>s+(+x.amount||0),0);return`<div style="padding:6px 0;border-bottom:1px solid var(--bd);font-size:13px"><a href="#" onclick="viewReq('${q.id}');return false"><strong>${rqCode(q)}</strong></a> · ${esc(q.title)} · en esta liquidación ${fmt(here,q.currency)}${rqBar(q,use[q.id]?.used||0)}</div>`}).join('')}
+    ${reqs.map(q=>{const here=[...items,...hcps].filter(x=>x.request_id===q.id).reduce((s,x)=>s+(+x.amount||0),0);return`<div style="padding:6px 0;border-bottom:1px solid var(--bd);font-size:13px"><a href="#" onclick="viewReq('${q.id}');return false"><strong>${rqCode(q)}</strong></a> · ${esc(q.title)}${q.expense_profiles?.full_name?' · solicitud de '+esc(q.expense_profiles.full_name):''} · en esta liquidación ${fmt(here,q.currency)}${rqBar(q,use[q.id]?.used||0)}</div>`}).join('')}
   </div></div>`;
 }
 
