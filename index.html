@@ -3017,7 +3017,11 @@ async function openAp(id,action){
   setApMode(action==='rechazar'?'rechazar':'aprobar');
   document.getElementById('ap-info').innerHTML=`<strong>${r.expense_profiles?.full_name||'—'}</strong> · ${MON[r.period_month]} ${r.period_year}<br><span style="font-size:24px;font-weight:800;color:var(--p)">${fmt(r.total_amount,r.currency)}</span>${r.advance_amount>0?`<span style="font-size:13px;color:var(--soft);margin-left:12px">Adelanto: ${fmt(r.advance_amount,r.currency)} · Saldo: ${fmt(r.balance_amount,r.currency)}</span>`:''}`;
   const violsEl=document.getElementById('ap-viols');
-  violsEl.innerHTML=(r.policy_violations||0)>0?`<div class="viol-box"><div class="viol-title">⚠️ Esta liquidación tiene ${r.policy_violations} alerta(s) de política que requieren revisión.</div></div>`:'';
+  violsEl.innerHTML='';
+  // Motivo de cada alerta: se recalcula con lo guardado (antes solo se guardaba el número de alertas)
+  {let rs=[];try{rs=await apViolReasons(r)}catch(_){}
+   if(rs.length)violsEl.innerHTML=`<div class="viol-box critical"><div class="viol-title critical">⚠️ ${rs.length} alerta(s) de política</div><ul class="viol-list critical">${rs.map(x=>`<li>${x}</li>`).join('')}</ul></div>`;
+   else if((r.policy_violations||0)>0)violsEl.innerHTML=`<div class="viol-box"><div class="viol-title">ℹ️ Al enviarse se marcó ${r.policy_violations} alerta(s), pero con las facturas guardadas ya no aplica ninguna regla de política.</div><div style="font-size:12px">Probablemente se corrigió antes de terminar de enviar. Revisa las facturas y aprueba si están bien.</div></div>`;}
   if(FUEL.ok&&FUEL.sedes.some(s=>s.country===r.country)){try{const fd=(await sb(`expense_items?report_id=eq.${id}&category=eq.combustible&select=expense_date`)).map(x=>x.expense_date);const hasFuel=fd.length>0;const cr=hasFuel?await fuelCross(r.user_id,r.period_year,r.period_month,r.cycle,null,fd):[];const bad=cr.filter(x=>x.flags.some(f=>f[1]==='err'));if(cr.some(x=>x.n))violsEl.innerHTML+=`<div style="margin-top:8px;padding:10px 12px;border-radius:var(--rs);font-size:13px;background:${bad.length?'#FEF2F2':'#F0FDF4'}">⛽ ${bad.length?`<strong style="color:#991B1B">${bad.length} semana(s) de combustible con alertas</strong> (${esc(bad.map(x=>niceD(x.w)+': '+x.flags.filter(f=>f[1]==='err').map(f=>f[0]).join(', ')).join(' · '))})`:'Combustible dentro del plan semanal'} · detalle en "Ver"</div>`}catch(_){}}
   if(FUEL_LIQ&&FUEL.ok&&FUEL.sedes.some(s=>s.country===r.country)){try{const[tp,fi]=await Promise.all([sb(`report_trips?report_id=eq.${id}&select=amount`),sb(`expense_items?report_id=eq.${id}&category=eq.combustible&select=amount`)]);
     const rec=r2(tp.reduce((a,x)=>a+(+x.amount||0),0)),car=r2(fi.reduce((a,x)=>a+(+x.amount||0),0));
@@ -3472,6 +3476,26 @@ async function rqReportHtml(items,hcps,cur){
     ${sinSol?`<div style="padding:8px 10px;border-radius:var(--rs);background:#FEF2F2;color:#991B1B;font-size:13px;margin-bottom:8px"><strong>⚠️ ${sinSol} gasto(s) sin solicitud aprobada</strong> (representación, atenciones a médicos u operativos)</div>`:''}
     ${reqs.map(q=>{const here=[...items,...hcps].filter(x=>x.request_id===q.id).reduce((s,x)=>s+(+x.amount||0),0);return`<div style="padding:6px 0;border-bottom:1px solid var(--bd);font-size:13px"><a href="#" onclick="viewReq('${q.id}');return false"><strong>${rqCode(q)}</strong></a> · ${esc(q.title)}${q.expense_profiles?.full_name?' · solicitud de '+esc(q.expense_profiles.full_name):''} · en esta liquidación ${fmt(here,q.currency)}${rqBar(q,use[q.id]?.used||0)}</div>`}).join('')}
   </div></div>`;
+}
+
+// Alertas de política de una liquidación ya enviada, a partir de sus líneas guardadas
+async function apViolReasons(r){
+  const its=await sb(`expense_items?report_id=eq.${r.id}&select=expense_date,category,subcategory,description,amount,ocr_amount,policy_exceeded,policy_max,weekend_flag,weekend_authorized,request_id,client_names&order=expense_date.asc`);
+  const hs=await sb(`hcp_attentions?report_id=eq.${r.id}&select=amount,ocr_amount,request_id`).catch(()=>[]);
+  const cur=r.currency,out=[];
+  its.forEach((l,i)=>{const n='Línea '+(i+1)+' ('+(CAT[l.category]||l.category)+')';
+    if(l.policy_exceeded)out.push(`${n}: supera el tope${l.policy_max!=null?' de '+fmt(+l.policy_max,cur):''}`);
+    if(l.weekend_flag&&!l.weekend_authorized)out.push(`${n}: en fin de semana sin autorización previa`);
+    const nr=checkNoReimb(l.description);if(nr)out.push(`${n}: posible gasto no reconocido ("${esc(nr)}" en la descripción)`);
+    if(l.category==='representacion'&&!l.client_names)out.push(`${n}: representación sin nombre de cliente`);
+    if(l.ocr_amount!=null&&(+l.amount||0)>+l.ocr_amount+0.009)out.push(`${n}: monto ${fmt((+l.amount)-(+l.ocr_amount),cur)} mayor que el total leído de la factura`);
+    if(RQ_CATS.includes(l.category)&&!l.request_id)out.push(`${n}: sin solicitud aprobada`);});
+  hs.forEach((h,i)=>{if(!h.request_id)out.push(`Atención ${i+1}: atención a médicos sin solicitud aprobada`);
+    if(h.ocr_amount!=null&&(+h.amount||0)>+h.ocr_amount+0.009)out.push(`Atención ${i+1}: monto mayor que el total leído de la factura`)});
+  const tope=getLimit(r.country,'alimentacion','diario');
+  if(tope){const pd={};its.forEach(l=>{if(l.category==='alimentacion'&&l.expense_date)pd[l.expense_date]=(pd[l.expense_date]||0)+(+l.amount||0)});
+    Object.entries(pd).forEach(([d,t])=>{if(t>tope+0.009)out.push(`Alimentación del ${d}: ${fmt(t,cur)} supera el tope diario de ${fmt(tope,cur)}`)})}
+  return out;
 }
 
 // ── USERS ──
