@@ -2727,8 +2727,13 @@ async function fuelCross(userId,y,m,cycle,cur=null,extraDates=[],soloEstas=false
   let loads=[];if(rids.length)loads=await sb(`expense_items?report_id=in.(${rids.join(',')})&category=eq.combustible&expense_date=gte.${addDays(weeks[0],-14)}&expense_date=lte.${addDays(weeks[weeks.length-1],20)}&select=report_id,expense_date,amount,currency,odometer_km,odometer_unit&order=expense_date.asc`);
   if(cur)loads=loads.concat(cur.loads).sort((x,y2)=>(x.expense_date||'').localeCompare(y2.expense_date||''));
   return weeks.map(w=>{
-    const p=plans.find(x=>x.week_monday===w),pv=plans.find(x=>x.week_monday===addDays(w,-7)),e=planEff(p),credit=planCredit(pv);
+    const p=plans.find(x=>x.week_monday===w),pv=plans.find(x=>x.week_monday===addDays(w,-7)),e=planEff(p);
     const inW=loads.filter(l=>l.expense_date>=w&&l.expense_date<=addDays(w,6));
+    // Saldo a favor de la empresa solo si en la semana anterior cargó más que su plan nuevo (ya rebajado);
+    // si cargó menos, no hay nada que descontar aunque el plan haya bajado.
+    const credit=(()=>{const c=planCredit(pv);if(!c)return 0;
+      const prevCargado=loads.filter(l=>l.expense_date>=addDays(w,-7)&&l.expense_date<w).reduce((s2,l)=>s2+(+l.amount||0),0);
+      return r2(Math.min(c,Math.max(0,prevCargado-(+pv.amount||0))))})();
     // Cargas en otra moneda (p. ej. dólares en El Salvador): se pasan a la moneda del plan por km que cubren
     const pCur=fSede(p?.sede)?.currency||'HNL',pF=p?(fFactor(p.sede,w)||curFactor(pCur,w)):0,extra={};
     const enPlan=l=>{const c=l.currency||pCur,a=+l.amount||0;if(c===pCur||!pF)return a;const f=curFactor(c,w);if(!f)return a;extra[c]=(extra[c]||0)+a;return a/f*pF};
