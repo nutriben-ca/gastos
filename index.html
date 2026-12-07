@@ -420,6 +420,7 @@ tr:last-child td{border-bottom:none}tr:hover td{background:#F8FAFF}
     <!-- APROBACIONES -->
     <div id="page-aprobaciones" class="page">
       <div class="ph"><div><div class="ph-title">Aprobaciones</div><div class="ph-sub">Liquidaciones pendientes de revisión</div></div></div>
+      <div id="ap-chg"></div>
       <div id="ap-wrap"></div>
     </div>
 
@@ -1052,11 +1053,11 @@ function initApp(){
   document.getElementById('sb-rp').innerHTML=pills[CU.role]||'';
   const isV=CU.role==='visitador',isJ=CU.role==='jefe_visitador',isGD=CU.role==='gerente_distrito',isCtrl=CU.role==='controller';
   let nav=[];
-  if(isV) nav=[{i:iE,l:'Mis Gastos',p:'mis-gastos'},{i:iQ,l:'Solicitudes',p:'solicitudes',b:true},{i:iF,l:'Combustible',p:'combustible'},{i:iP,l:'Política',p:'politica'}];
-  else if(isJ) nav=[{i:iE,l:'Mis Gastos',p:'mis-gastos'},{i:iC,l:'Aprobaciones',p:'aprobaciones',b:true},{i:iQ,l:'Solicitudes',p:'solicitudes',b:true},{i:iD,l:'Dashboard',p:'dashboard'},{i:iU,l:'Colaboradores',p:'usuarios'},{i:iR,l:'Resets',p:'resets',b:true},{i:iF,l:'Combustible',p:'combustible'},{i:iP,l:'Política',p:'politica'}];
-  else if(isGD) nav=[{i:iE,l:'Mis Gastos',p:'mis-gastos'},{i:iC,l:'Aprobaciones',p:'aprobaciones',b:true},{i:iQ,l:'Solicitudes',p:'solicitudes',b:true},{i:iD,l:'Dashboard',p:'dashboard'},{i:iU,l:'Colaboradores',p:'usuarios'},{i:iR,l:'Resets',p:'resets',b:true},{i:iF,l:'Combustible',p:'combustible'},{i:iP,l:'Política',p:'politica'}];
-  else if(isCtrl) nav=[{i:iD,l:'Dashboard',p:'dashboard'},{i:iE,l:'Mis Gastos',p:'mis-gastos'},{i:iC,l:'Aprobaciones',p:'aprobaciones',b:true},{i:iQ,l:'Solicitudes',p:'solicitudes',b:true},{i:iM,l:'Reembolsos',p:'reembolsos',b:true},{i:iU,l:'Colaboradores',p:'usuarios'},{i:iF,l:'Combustible',p:'combustible'},{i:iP,l:'Política',p:'politica'}];
-  else nav=[{i:iD,l:'Dashboard',p:'dashboard'},{i:iC,l:'Aprobaciones',p:'aprobaciones',b:true},{i:iQ,l:'Solicitudes',p:'solicitudes',b:true},{i:iE,l:'Mis Gastos',p:'mis-gastos'},{i:iM,l:'Reembolsos',p:'reembolsos',b:true},{i:iU,l:'Colaboradores',p:'usuarios'},{i:iR,l:'Resets',p:'resets',b:true},{i:iF,l:'Combustible',p:'combustible'},{i:iP,l:'Política',p:'politica'}];
+  if(isV) nav=[{i:iE,l:'Mis Gastos',p:'mis-gastos'},{i:iQ,l:'Solicitudes',p:'solicitudes',b:true},{i:iF,l:'Combustible',p:'combustible',b:true},{i:iP,l:'Política',p:'politica'}];
+  else if(isJ) nav=[{i:iE,l:'Mis Gastos',p:'mis-gastos'},{i:iC,l:'Aprobaciones',p:'aprobaciones',b:true},{i:iQ,l:'Solicitudes',p:'solicitudes',b:true},{i:iD,l:'Dashboard',p:'dashboard'},{i:iU,l:'Colaboradores',p:'usuarios'},{i:iR,l:'Resets',p:'resets',b:true},{i:iF,l:'Combustible',p:'combustible',b:true},{i:iP,l:'Política',p:'politica'}];
+  else if(isGD) nav=[{i:iE,l:'Mis Gastos',p:'mis-gastos'},{i:iC,l:'Aprobaciones',p:'aprobaciones',b:true},{i:iQ,l:'Solicitudes',p:'solicitudes',b:true},{i:iD,l:'Dashboard',p:'dashboard'},{i:iU,l:'Colaboradores',p:'usuarios'},{i:iR,l:'Resets',p:'resets',b:true},{i:iF,l:'Combustible',p:'combustible',b:true},{i:iP,l:'Política',p:'politica'}];
+  else if(isCtrl) nav=[{i:iD,l:'Dashboard',p:'dashboard'},{i:iE,l:'Mis Gastos',p:'mis-gastos'},{i:iC,l:'Aprobaciones',p:'aprobaciones',b:true},{i:iQ,l:'Solicitudes',p:'solicitudes',b:true},{i:iM,l:'Reembolsos',p:'reembolsos',b:true},{i:iU,l:'Colaboradores',p:'usuarios'},{i:iF,l:'Combustible',p:'combustible',b:true},{i:iP,l:'Política',p:'politica'}];
+  else nav=[{i:iD,l:'Dashboard',p:'dashboard'},{i:iC,l:'Aprobaciones',p:'aprobaciones',b:true},{i:iQ,l:'Solicitudes',p:'solicitudes',b:true},{i:iE,l:'Mis Gastos',p:'mis-gastos'},{i:iM,l:'Reembolsos',p:'reembolsos',b:true},{i:iU,l:'Colaboradores',p:'usuarios'},{i:iR,l:'Resets',p:'resets',b:true},{i:iF,l:'Combustible',p:'combustible',b:true},{i:iP,l:'Política',p:'politica'}];
   document.getElementById('sb-nav').innerHTML=nav.map(n=>`<div class="ni" data-p="${n.p}" onclick="showP('${n.p}',this)">${n.i}<span>${n.l}</span>${n.b?`<span class="nbadge" id="badge-${n.p}" style="display:none">!</span>`:''}</div>`).join('');
   document.getElementById('bn-items').innerHTML=nav.slice(0,4).map(n=>`<button class="bni-i" data-p="${n.p}" onclick="showP('${n.p}',this)">${n.i.replace('width="16"','width="21"').replace('height="16"','height="21"')}<span>${n.l.split(' ')[0]}</span>${n.b?`<span class="bnbadge" id="bnbadge-${n.p}" style="display:none">!</span>`:''}</button>`).join('');
   showP(nav[0].p,document.querySelector('.ni'));
@@ -1105,6 +1106,13 @@ async function updBadges(){
     {let n=0;try{const rq=await sb(`expense_requests?select=id,user_id,status,expense_profiles!expense_requests_user_id_fkey(role)&status=in.(enviado,aprobado_distrito)`);n=rq.filter(canApReq).length;
       if(canPayReq())n+=(await sb('expense_requests?select=id&status=eq.aprobado&payment_mode=in.(anticipo,proveedor)&paid_at=is.null')).length}catch(_){}
      ['badge-solicitudes','bnbadge-solicitudes'].forEach(id=>{const el=document.getElementById(id);if(el){el.style.display=n>0?'inline':'none';el.textContent=n}});}
+    // Cambios de plan de combustible esperando a quien tiene la sesión abierta
+    {let n=0,late=0;try{const ch=(await sb('fuel_plans?change_status=eq.pendiente&select=id,user_id,change_late,change_requested_at,expense_profiles!fuel_plans_user_id_fkey(full_name,role)')).filter(canReview);n=ch.length;late=ch.filter(p=>p.change_late).length;
+       const old=ch.map(p=>p.change_requested_at).filter(Boolean).sort()[0],dias=old?Math.floor((Date.now()-new Date(old))/864e5):0;
+       const box=document.getElementById('ap-chg');
+       if(box)box.innerHTML=n?`<div onclick="showP('combustible',document.querySelector('.ni[data-p=combustible]'))" style="cursor:pointer;background:#FEF3C7;border:1px solid #FDE68A;border-radius:var(--rs);padding:10px 12px;margin-bottom:12px;font-size:13px;color:#92400E">⛽ <strong>${n} cambio${n===1?'':'s'} de plan de combustible</strong> esperando tu aprobación${late?` (${late} retroactivo${late===1?'':'s'})`:''}${dias>=2?` · el más antiguo lleva <strong>${dias} días</strong>`:''} · <u>Revisar en Combustible</u></div>`:'';
+     }catch(_){}
+     ['badge-combustible','bnbadge-combustible'].forEach(id=>{const el=document.getElementById(id);if(el){el.style.display=n>0?'inline':'none';el.textContent=n}});}
     if(['controller','gerente_general'].includes(CU.role)){const rb=await sb('expense_reports?select=id&status=eq.aprobado_general&reimburse_amount=gt.0&reimbursed_at=is.null');
       ['badge-reembolsos','bnbadge-reembolsos'].forEach(id=>{const el=document.getElementById(id);if(el){el.style.display=rb.length>0?'inline':'none';el.textContent=rb.length}});}
   }catch(_){}
@@ -2687,7 +2695,7 @@ async function reviewChange(id,decision){
   if(decision==='rechazado'&&!comment){toast('Indica por qué se rechaza','err');return}
   ldr(true);
   try{await sb('rpc/review_plan_change',{method:'POST',body:{pid:id,decision,comment}});callFn('notify',{action:'plan_change',plan_id:id}).catch(()=>{});
-    toast(decision==='aprobado'?'✓ Cambio aprobado':'Cambio rechazado: vale el plan original','ok');renderChanges();renderTeam()}
+    toast(decision==='aprobado'?'✓ Cambio aprobado':'Cambio rechazado: vale el plan original','ok');renderChanges();renderTeam();updBadges()}
   catch(e){toast('Error: '+e.message,'err')}
   ldr(false);
 }
