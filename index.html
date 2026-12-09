@@ -762,17 +762,31 @@ const PCOLS='id,email,full_name,role,country,is_active,account_status,reset_requ
 
 // ── SESIÓN (Supabase Auth) ──
 let AUTH={access_token:null,refresh_token:null};
-function saveAuth(){try{localStorage.setItem('cf_auth',JSON.stringify({r:AUTH.refresh_token}))}catch(_){}}
-function clearAuth(){AUTH={access_token:null,refresh_token:null};try{localStorage.removeItem('cf_auth');localStorage.removeItem('cf_session')}catch(_){}}
+// Sesión compartida del hub (nutriben-ca.github.io): misma clave que Plan de Acción, Vacaciones, Radar, Encuesta, Ciclos y MM Inventario.
+// Entrar en cualquiera deja la sesión lista para las demás; salir de una cierra todas.
+const SHARED_KEY='nb-plan-auth';
+function readShared(){try{const s=JSON.parse(localStorage.getItem(SHARED_KEY)||'null');return (s&&s.refresh_token)?s:null}catch(_){return null}}
+function writeShared(j){try{if(j&&j.access_token&&j.refresh_token){const exp=j.expires_at||Math.floor(Date.now()/1000)+(j.expires_in||3600);localStorage.setItem(SHARED_KEY,JSON.stringify({access_token:j.access_token,refresh_token:j.refresh_token,token_type:j.token_type||'bearer',expires_in:j.expires_in||3600,expires_at:exp,user:j.user}))}}catch(_){}}
+function saveAuth(j){try{localStorage.setItem('cf_auth',JSON.stringify({r:AUTH.refresh_token}))}catch(_){} if(j)writeShared(j)}
+function clearAuth(){AUTH={access_token:null,refresh_token:null};try{localStorage.removeItem('cf_auth');localStorage.removeItem('cf_session');localStorage.removeItem(SHARED_KEY)}catch(_){}}
 async function authToken(body,grant){
   const r=await fetch(SB+'/auth/v1/token?grant_type='+grant,{method:'POST',headers:{'apikey':SK,'Content-Type':'application/json'},body:JSON.stringify(body)});
   const j=await r.json().catch(()=>({}));
   if(!r.ok)throw new Error(j.error_description||j.msg||'Error de autenticación');
-  AUTH.access_token=j.access_token;AUTH.refresh_token=j.refresh_token;saveAuth();
+  AUTH.access_token=j.access_token;AUTH.refresh_token=j.refresh_token;saveAuth(j);
   return j;
 }
 let _refreshing=null;
 function refreshSession(){
+  // Si otra app del hub ya renovó la sesión, se usa la suya (el refresh token de Supabase es de un solo uso).
+  const sh=readShared();
+  if(sh&&sh.refresh_token!==AUTH.refresh_token){
+    if(sh.expires_at&&sh.expires_at>Date.now()/1000+60&&sh.user){
+      AUTH.access_token=sh.access_token;AUTH.refresh_token=sh.refresh_token;saveAuth();
+      return Promise.resolve(sh);
+    }
+    AUTH.refresh_token=sh.refresh_token;
+  }
   if(!AUTH.refresh_token)return Promise.reject(new Error('Sesión vencida'));
   if(!_refreshing)_refreshing=authToken({refresh_token:AUTH.refresh_token},'refresh_token').finally(()=>{_refreshing=null});
   return _refreshing;
@@ -3824,10 +3838,9 @@ async function doExport(){
   try{localStorage.removeItem('cf_session')}catch(_){}
   try{
     const saved=localStorage.getItem('cf_auth');
-    if(!saved)return;
-    const s=JSON.parse(saved);
-    if(!s?.r)return;
-    AUTH.refresh_token=s.r;
+    const s=saved?JSON.parse(saved):null;
+    if(s?.r)AUTH.refresh_token=s.r;
+    else if(!readShared())return; // sin sesión propia ni del hub
     const j=await refreshSession();
     const me=await loadMe(j.user.id);
     if(!me||me.account_status!=='activo'||!me.is_active){clearAuth();return}
