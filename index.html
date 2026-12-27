@@ -1338,25 +1338,33 @@ async function renderExtra(rpts){
       ${types.map(t=>`<tr><td>${TYPE_LBL[t]||t}</td><td><strong>${byType[t]}</strong></td>${vms.map(v=>`<td>${byVM[v][t]||'—'}</td>`).join('')}</tr>`).join('')}
       </tbody></table></div></div>`;
     }else alEl.innerHTML='';
-    // Gastos por ciudad / gira (excluye rechazadas y borradores, igual que el resumen ejecutado)
+    // Gastos por ciudad / gira, con el nombre de cada destino (excluye rechazadas y borradores)
     const tg={};
     items.forEach(it=>{
       const r=byId[it.report_id];if(!r||!RES_OK.includes(r.status))return;
       const tipo=(it.category==='alimentacion'||it.category==='hotel')?'gira':(it.tipo_gasto||'sin_clasificar');
+      const name=r.expense_profiles?.full_name||'—',amt=parseFloat(it.amount)||0,city=(it.city||'').trim()||'Sin especificar';
       tg[r.currency]=tg[r.currency]||{};
-      tg[r.currency][tipo]=(tg[r.currency][tipo]||0)+(parseFloat(it.amount)||0);
-      if(tipo==='ciudad'&&it.city){tg[r.currency]._ciudades=tg[r.currency]._ciudades||{};tg[r.currency]._ciudades[it.city]=(tg[r.currency]._ciudades[it.city]||0)+(parseFloat(it.amount)||0)}
+      tg[r.currency][tipo]=(tg[r.currency][tipo]||0)+amt;
+      if(tipo==='ciudad'||tipo==='gira'){
+        const bucket=tipo==='gira'?'_giras':'_ciudades';
+        tg[r.currency][bucket]=tg[r.currency][bucket]||{};
+        const d=tg[r.currency][bucket][city]=tg[r.currency][bucket][city]||{amt:0,n:0,vms:new Set()};
+        d.amt+=amt;d.n++;d.vms.add(name);
+      }
     });
     const curs=Object.keys(tg);
     tgEl.innerHTML=curs.length?`<div class="card"><div class="ch"><span class="ctitle">Gastos por ciudad / gira</span></div>${curs.map(c=>{
-      const d=tg[c],top=Object.entries(d._ciudades||{}).sort((a,b)=>b[1]-a[1]).slice(0,8);
+      const d=tg[c],giras=Object.entries(d._giras||{}).sort((a,b)=>b[1].amt-a[1].amt),ciudades=Object.entries(d._ciudades||{}).sort((a,b)=>b[1].amt-a[1].amt);
+      const rows=(arr)=>arr.map(([name,v])=>`<tr><td><strong>${esc(name)}</strong></td><td>${v.n}</td><td>${fmt(v.amt,c)}</td><td style="font-size:11px;color:var(--soft)">${[...v.vms].sort((a,b)=>a.localeCompare(b,'es')).join(', ')}</td></tr>`).join('');
       return`<div style="padding:14px 18px;border-bottom:1px solid var(--bd)"><div style="font-size:12px;font-weight:700;color:var(--soft);margin-bottom:8px">${CUR_FLG[c]||''} ${c}</div>
-      <div style="display:flex;gap:18px;flex-wrap:wrap;margin-bottom:${top.length?'10px':'0'}">
+      <div style="display:flex;gap:18px;flex-wrap:wrap;margin-bottom:12px">
         <div><div class="mlbl">🏙️ Ciudad</div><div class="mval">${fmt(d.ciudad||0,c)}</div></div>
         <div><div class="mlbl">🧳 Gira</div><div class="mval">${fmt(d.gira||0,c)}</div></div>
         ${d.sin_clasificar?`<div><div class="mlbl">Sin clasificar</div><div class="mval">${fmt(d.sin_clasificar,c)}</div></div>`:''}
       </div>
-      ${top.length?`<div style="font-size:12px;color:var(--soft)">Principales ciudades: ${top.map(([city,a])=>`${esc(city)} (${fmt(a,c)})`).join(' · ')}</div>`:''}
+      ${giras.length?`<div style="font-size:11px;font-weight:700;color:var(--soft);margin:4px 0 4px">🧳 Giras</div><div class="tw"><table><thead><tr><th>Destino</th><th>Gastos</th><th>Monto</th><th>Visitador(es)</th></tr></thead><tbody>${rows(giras)}</tbody></table></div>`:''}
+      ${ciudades.length?`<div style="font-size:11px;font-weight:700;color:var(--soft);margin:12px 0 4px">🏙️ Ciudad</div><div class="tw"><table><thead><tr><th>Ciudad</th><th>Gastos</th><th>Monto</th><th>Visitador(es)</th></tr></thead><tbody>${rows(ciudades)}</tbody></table></div>`:''}
       </div>`;
     }).join('')}</div>`:'';
   }catch(e){vmEl.innerHTML=`<div class="ebox">No se pudo calcular el resumen por visitador: ${esc(e.message)}</div>`;alEl.innerHTML='';tgEl.innerHTML=''}
