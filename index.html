@@ -392,6 +392,9 @@ tr:last-child td{border-bottom:none}tr:hover td{background:#F8FAFF}
       <div id="dash-exp"></div>
       <div class="stats" id="dash-stats"></div>
       <div id="dash-res"></div>
+      <div id="dash-vm"></div>
+      <div id="dash-alerts"></div>
+      <div id="dash-tipo"></div>
       <div class="card">
         <div class="ch"><span class="ctitle">Liquidaciones de Gastos</span>
           <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end"><select class="fin" id="f-per" onchange="loadDash()" style="width:190px;max-width:100%;font-size:12px;padding:8px 10px" aria-label="Periodo"><option value="">Todos los periodos</option></select><select class="fin" id="f-us" onchange="loadDash()" aria-label="Filtrar por colaborador" style="width:190px;max-width:100%;font-size:12px;padding:7px 10px"><option value="">Todos los colaboradores</option></select><select class="fin" id="f-st" onchange="loadDash()" style="width:160px;font-size:12px;padding:7px 10px"><option value="">Todos los estados</option><option value="enviado">Enviadas</option><option value="aprobado_distrito">Aprobadas Jefe</option><option value="aprobado_general">Aprobadas Gerencia</option><option value="rechazado">Rechazadas</option></select></div>
@@ -1187,6 +1190,7 @@ async function loadDash(){
     const appr=rpts.filter(r=>r.status==='aprobado_general').length;
     const viols=rpts.filter(r=>(r.policy_violations||0)>0).length;
     renderResumen(rpts);
+    renderExtra(rpts);
     document.getElementById('dash-stats').innerHTML=`
       <div class="stat"><div class="stat-ico" style="background:#EFF6FF"><svg viewBox="0 0 24 24" width="19" height="19" fill="#3B82F6"><path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg></div><div class="stat-val">${rpts.length}</div><div class="stat-lbl">Total liquidaciones</div></div>
       <div class="stat"><div class="stat-ico" style="background:#FEF9C3"><svg viewBox="0 0 24 24" width="19" height="19" fill="#D97706"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg></div><div class="stat-val" style="color:#D97706">${pend}</div><div class="stat-lbl">Pendientes contigo</div>${enJefe||enGG?`<div style="font-size:11px;color:var(--soft);margin-top:4px">${[enJefe?enJefe+" con el jefe inmediato":"",enGG?enGG+" con Gerencia General":""].filter(Boolean).join(" · ")}</div>`:""}</div>
@@ -1290,6 +1294,72 @@ async function renderResumen(rpts){
     });
     el.innerHTML=`<div class="card"><div class="ch"><span class="ctitle">Resumen ejecutado por rubro y mes</span><span style="font-size:11px;color:var(--soft)">Excluye rechazadas y borradores</span></div>${html}</div>`;
   }catch(e){el.innerHTML=`<div class="ebox">No se pudo calcular el resumen: ${esc(e.message)}</div>`}
+}
+
+// ── RESUMEN POR VISITADOR, ALERTAS MÁS COMUNES Y CIUDAD/GIRA ──
+async function renderExtra(rpts){
+  const vmEl=document.getElementById('dash-vm'),alEl=document.getElementById('dash-alerts'),tgEl=document.getElementById('dash-tipo');
+  if(!vmEl)return;
+  const subm=rpts.filter(r=>r.status!=='borrador');
+  if(!subm.length){vmEl.innerHTML='';alEl.innerHTML='';tgEl.innerHTML='';return}
+  try{
+    const ids=subm.map(r=>r.id),byId={};subm.forEach(r=>byId[r.id]=r);
+    const[items]=await Promise.all([
+      fetchByReports('expense_items','report_id,category,amount,tipo_gasto,city,policy_exceeded,weekend_flag,weekend_authorized,client_names,ocr_amount,description',ids)
+    ]);
+    // Resumen por visitador (acumulado): liquidaciones ya reconocidas, sin rechazadas ni borradores
+    const ok=subm.filter(r=>RES_OK.includes(r.status));
+    const vm={};
+    ok.forEach(r=>{
+      const name=r.expense_profiles?.full_name||'—';
+      vm[name]=vm[name]||{n:0,tot:{},viol:0};
+      vm[name].n++;vm[name].tot[r.currency]=(vm[name].tot[r.currency]||0)+(parseFloat(r.total_amount)||0);
+      if((r.policy_violations||0)>0)vm[name].viol++;
+    });
+    const vmRows=Object.entries(vm).sort((a,b)=>b[1].n-a[1].n);
+    vmEl.innerHTML=vmRows.length?`<div class="card"><div class="ch"><span class="ctitle">Resumen por visitador (acumulado)</span><span style="font-size:11px;color:var(--soft)">Excluye rechazadas y borradores</span></div><div class="tw"><table><thead><tr><th>Colaborador</th><th>Liquidaciones</th><th>Total acumulado</th><th>Con alertas</th></tr></thead><tbody>${vmRows.map(([n,v])=>`<tr><td><strong>${esc(n)}</strong></td><td>${v.n}</td><td>${Object.entries(v.tot).map(([c,a])=>fmt(a,c)).join(' · ')}</td><td>${v.viol?`<span class="badge" style="background:#FEF9C3;color:#854D0E">⚠️ ${v.viol}</span>`:'—'}</td></tr>`).join('')}</tbody></table></div></div>`:'';
+    // Alertas más comunes, por tipo y por visitador (se recalculan desde lo guardado en cada línea)
+    const TYPE_LBL={exceeded:'Tope de política excedido',weekend:'Combustible fin de semana sin autorización',missing_client:'Representación sin nombre de cliente',over_invoice:'Monto mayor a la factura',no_reimb:'Posible gasto no reconocido'};
+    const byType={},byVM={};
+    const bump=(type,name)=>{byType[type]=(byType[type]||0)+1;byVM[name]=byVM[name]||{};byVM[name][type]=(byVM[name][type]||0)+1};
+    items.forEach(it=>{
+      const r=byId[it.report_id];if(!r)return;const name=r.expense_profiles?.full_name||'—';
+      if(it.policy_exceeded)bump('exceeded',name);
+      if(it.weekend_flag&&!it.weekend_authorized)bump('weekend',name);
+      if(it.category==='representacion'&&!it.client_names)bump('missing_client',name);
+      if(it.ocr_amount!=null&&(parseFloat(it.amount)||0)>+it.ocr_amount+0.009)bump('over_invoice',name);
+      if(checkNoReimb(it.description))bump('no_reimb',name);
+    });
+    const types=Object.keys(byType).sort((a,b)=>byType[b]-byType[a]);
+    if(types.length){
+      const vms=Object.keys(byVM).sort((a,b)=>Object.values(byVM[b]).reduce((s,x)=>s+x,0)-Object.values(byVM[a]).reduce((s,x)=>s+x,0));
+      alEl.innerHTML=`<div class="card"><div class="ch"><span class="ctitle">Alertas de política más comunes</span><span style="font-size:11px;color:var(--soft)">Para priorizar planes de acción por visitador</span></div>
+      <div class="tw"><table><thead><tr><th>Tipo de alerta</th><th>Total</th>${vms.map(v=>`<th>${esc(v)}</th>`).join('')}</tr></thead><tbody>
+      ${types.map(t=>`<tr><td>${TYPE_LBL[t]||t}</td><td><strong>${byType[t]}</strong></td>${vms.map(v=>`<td>${byVM[v][t]||'—'}</td>`).join('')}</tr>`).join('')}
+      </tbody></table></div></div>`;
+    }else alEl.innerHTML='';
+    // Gastos por ciudad / gira (excluye rechazadas y borradores, igual que el resumen ejecutado)
+    const tg={};
+    items.forEach(it=>{
+      const r=byId[it.report_id];if(!r||!RES_OK.includes(r.status))return;
+      const tipo=(it.category==='alimentacion'||it.category==='hotel')?'gira':(it.tipo_gasto||'sin_clasificar');
+      tg[r.currency]=tg[r.currency]||{};
+      tg[r.currency][tipo]=(tg[r.currency][tipo]||0)+(parseFloat(it.amount)||0);
+      if(tipo==='ciudad'&&it.city){tg[r.currency]._ciudades=tg[r.currency]._ciudades||{};tg[r.currency]._ciudades[it.city]=(tg[r.currency]._ciudades[it.city]||0)+(parseFloat(it.amount)||0)}
+    });
+    const curs=Object.keys(tg);
+    tgEl.innerHTML=curs.length?`<div class="card"><div class="ch"><span class="ctitle">Gastos por ciudad / gira</span></div>${curs.map(c=>{
+      const d=tg[c],top=Object.entries(d._ciudades||{}).sort((a,b)=>b[1]-a[1]).slice(0,8);
+      return`<div style="padding:14px 18px;border-bottom:1px solid var(--bd)"><div style="font-size:12px;font-weight:700;color:var(--soft);margin-bottom:8px">${CUR_FLG[c]||''} ${c}</div>
+      <div style="display:flex;gap:18px;flex-wrap:wrap;margin-bottom:${top.length?'10px':'0'}">
+        <div><div class="mlbl">🏙️ Ciudad</div><div class="mval">${fmt(d.ciudad||0,c)}</div></div>
+        <div><div class="mlbl">🧳 Gira</div><div class="mval">${fmt(d.gira||0,c)}</div></div>
+        ${d.sin_clasificar?`<div><div class="mlbl">Sin clasificar</div><div class="mval">${fmt(d.sin_clasificar,c)}</div></div>`:''}
+      </div>
+      ${top.length?`<div style="font-size:12px;color:var(--soft)">Principales ciudades: ${top.map(([city,a])=>`${esc(city)} (${fmt(a,c)})`).join(' · ')}</div>`:''}
+      </div>`;
+    }).join('')}</div>`:'';
+  }catch(e){vmEl.innerHTML=`<div class="ebox">No se pudo calcular el resumen por visitador: ${esc(e.message)}</div>`;alEl.innerHTML='';tgEl.innerHTML=''}
 }
 
 // ── MY REPORTS ──
