@@ -490,6 +490,7 @@ tr:last-child td{border-bottom:none}tr:hover td{background:#F8FAFF}
   <div class="mob" style="max-width:900px">
     <div class="moh"><span class="mot" id="mo-r-t">Registrar Gastos</span><button class="mox" onclick="closeMo('mo-report')">×</button></div>
     <div class="mob2">
+      <datalist id="dl-giras"></datalist>
       <div id="r-rej" style="display:none"></div>
       <div class="fg2" style="margin-bottom:18px">
         <div><label class="flb">Mes</label><select class="fse" id="r-mo"><option value="1">Enero</option><option value="2">Febrero</option><option value="3">Marzo</option><option value="4">Abril</option><option value="5">Mayo</option><option value="6">Junio</option><option value="7">Julio</option><option value="8">Agosto</option><option value="9">Septiembre</option><option value="10">Octubre</option><option value="11">Noviembre</option><option value="12">Diciembre</option></select></div>
@@ -1339,11 +1340,17 @@ async function renderExtra(rpts){
       </tbody></table></div></div>`;
     }else alEl.innerHTML='';
     // Gastos por ciudad / gira, con el nombre de cada destino (excluye rechazadas y borradores)
+    // Homologa contra el catálogo de rutas de ⛽ Combustible: si el texto libre coincide (sin mayúsculas/acentos) con un destino del catálogo, usa el nombre oficial
+    const normK=s=>String(s||'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+    const giraCanon={};
+    if(FUEL.ok&&FUEL.routes)FUEL.routes.forEach(r=>{const k=normK(r.destino);if(k&&!giraCanon[k])giraCanon[k]=r.destino});
     const tg={};
     items.forEach(it=>{
       const r=byId[it.report_id];if(!r||!RES_OK.includes(r.status))return;
       const tipo=(it.category==='alimentacion'||it.category==='hotel')?'gira':(it.tipo_gasto||'sin_clasificar');
-      const name=r.expense_profiles?.full_name||'—',amt=parseFloat(it.amount)||0,city=(it.city||'').trim()||'Sin especificar';
+      const name=r.expense_profiles?.full_name||'—',amt=parseFloat(it.amount)||0;
+      const rawCity=(it.city||'').trim();
+      const city=rawCity?(giraCanon[normK(rawCity)]||rawCity):'Sin especificar';
       tg[r.currency]=tg[r.currency]||{};
       tg[r.currency][tipo]=(tg[r.currency][tipo]||0)+amt;
       if(tipo==='ciudad'||tipo==='gira'){
@@ -1440,6 +1447,7 @@ function setRC(v){
 }
 function officeTabs(){const tabs=document.querySelectorAll('#mo-report .tabs .tab');tabs.forEach(t=>{const h=(t.getAttribute('onclick')||'').includes("'t-h'");if(h)t.style.display=isOffice()?'none':''})}
 function openNewRep(){
+  refreshGiraDatalist();
   officeTabs();
   CRid=null;CR_ORIG=null;EL=[];HL=[];TR=[];TRS=null;RC=CU.country;
   {const rb=document.getElementById('r-rej');if(rb){rb.style.display='none';rb.innerHTML=''}}RQ.savedHere={};loadMyReqs().then(()=>{rEL();rHL();renderViolations()});
@@ -1459,6 +1467,7 @@ function openNewRep(){
   openMo('mo-report');
 }
 async function editRep(id){
+  refreshGiraDatalist();
   officeTabs();
   ldr(true);
   try{
@@ -1727,7 +1736,7 @@ function rEL(){
         <div><label class="flb">Proveedor / Establecimiento${confTag('proveedor')}</label><input class="fin ${lowCls('proveedor')}" type="text" value="${esc(l.vendor)}" placeholder="Nombre del establecimiento" onchange="EL[${i}].vendor=this.value"/></div>
         <div><label class="flb">No. Factura</label><input class="fin" type="text" value="${esc(l.invoice_number)}" placeholder="F-0001 (a nombre CASA FERNE)" onchange="EL[${i}].invoice_number=this.value"/></div>
         <div><label class="flb">Descripción</label><input class="fin" type="text" value="${esc(l.description)}" placeholder="Detalle del gasto" onchange="EL[${i}].description=this.value;if(EL[${i}].category==='hotel')rEL();renderViolations()"/></div>
-        <div><label class="flb">Ciudad</label><input class="fin" type="text" value="${esc(l.city)}" placeholder="Ciudad" onchange="EL[${i}].city=this.value"/></div>
+        <div><label class="flb">Ciudad</label><input class="fin" type="text" list="dl-giras" value="${esc(l.city)}" placeholder="Ciudad (elige de la lista o escribe si es nueva)" onchange="EL[${i}].city=this.value"/></div>
         ${needsTipo(l)?`<div><label class="flb">¿En ciudad o en gira?</label><select class="fse" onchange="EL[${i}].tipo_gasto=this.value"><option value="" ${!l.tipo_gasto?'selected':''}>— elegir —</option><option value="ciudad" ${l.tipo_gasto==='ciudad'?'selected':''}>🏙️ En ciudad</option><option value="gira" ${l.tipo_gasto==='gira'?'selected':''}>🧳 En gira</option></select></div>`:(tipoEf(l)==='gira'?`<div><label class="flb">¿En ciudad o en gira?</label><div style="padding:11px 12px;background:#EEF2FF;border-radius:var(--rs);font-size:13px;font-weight:700;color:var(--p)">🧳 Gira (automático)</div></div>`:'')}
         ${paySel('EL',i)}
         <div><label class="flb">Monto${confTag('monto')}</label><div style="display:flex;gap:6px;align-items:flex-start"><div style="width:90px;padding:11px 6px;font-size:13px;font-weight:700;flex-shrink:0;text-align:center;background:#EEF2FF;border-radius:var(--rs);color:var(--p)">${(SYM[rcur()]||'').trim()} ${rcur()}</div><div style="flex:1;min-width:0"><div class="cpfx ${chk.exceeded?'over':lowCls('monto')}"><input type="text" inputmode="decimal" value="${l.amount}" placeholder="0.00" onchange="EL[${i}].amount=parseMonto(this.value);this.value=EL[${i}].amount;rEL();updSum();renderViolations()"/></div>${limBar}</div></div></div>
@@ -1817,7 +1826,7 @@ function rHL(){
       <div><label class="flb">Fecha${tag('fecha')}</label><input class="fin" type="date" value="${h.attention_date}" onchange="HL[${i}].attention_date=this.value"/></div>
       <div><label class="flb">Lugar / Proveedor${tag('proveedor')}</label><input class="fin" type="text" value="${esc(h.vendor)}" placeholder="Restaurante..." onchange="HL[${i}].vendor=this.value"/></div>
       <div><label class="flb">No. factura</label><input class="fin" type="text" value="${esc(h.invoice_number)}" onchange="HL[${i}].invoice_number=this.value"/></div>
-      <div><label class="flb">Ciudad</label><input class="fin" type="text" value="${esc(h.city)}" placeholder="Ciudad" onchange="HL[${i}].city=this.value"/></div>
+      <div><label class="flb">Ciudad</label><input class="fin" type="text" list="dl-giras" value="${esc(h.city)}" placeholder="Ciudad (elige de la lista o escribe si es nueva)" onchange="HL[${i}].city=this.value"/></div>
       <div><label class="flb">Objetivo de actividad</label><select class="fse" onchange="HL[${i}].activity_type=this.value"><option value="">Selecciona objetivo</option>${Object.entries(OBJ_ACT).map(([k,vl])=>`<option value="${k}" ${h.activity_type===k?'selected':''}>${vl}</option>`).join('')}</select></div>
       ${paySel('HL',i)}
       ${rqSel('HL',i)}
@@ -2197,6 +2206,18 @@ async function loadFuel(){
     try{FUEL.mySede=(await sb(`expense_profiles?id=eq.${CU.id}&select=fuel_sede`))[0]?.fuel_sede||null}catch(_){}
     try{FUEL.myUnit=(await sb(`expense_profiles?id=eq.${CU.id}&select=odometer_unit`))[0]?.odometer_unit||'km'}catch(_){FUEL.myUnit='km'}
   }catch(_){FUEL.ok=false}
+  refreshGiraDatalist();
+}
+// Catálogo de giras/ciudades para homologar el campo "Ciudad": reutiliza las rutas ya definidas en ⛽ Combustible
+function refreshGiraDatalist(){
+  const dl=document.getElementById('dl-giras');if(!dl)return;
+  if(!FUEL.ok||!FUEL.routes){dl.innerHTML='';return}
+  const mine=fRoutes(FUEL.mySede,true).map(r=>r.destino);
+  const rest=FUEL.routes.filter(r=>r.active!==false).map(r=>r.destino);
+  const seen=new Set(),names=[];
+  [...mine,...rest].forEach(n=>{const k=(n||'').trim().toLowerCase();if(k&&!seen.has(k)){seen.add(k);names.push(n.trim())}});
+  names.sort((a,b)=>a.localeCompare(b,'es'));
+  dl.innerHTML=names.map(n=>`<option value="${esc(n)}"></option>`).join('');
 }
 const fSede=c=>FUEL.sedes.find(s=>s.code===c);
 const fRoute=id=>FUEL.routes.find(r=>r.id===id);
