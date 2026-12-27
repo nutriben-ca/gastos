@@ -1183,7 +1183,8 @@ async function loadDash(){
        if(meses[mk].has('primera'))opts.push(`<option value="${mk}-1">   1ª quincena</option>`);
        if(meses[mk].has('segunda'))opts.push(`<option value="${mk}-2">   2ª quincena</option>`);
      });
-     ps.innerHTML='<option value="">Todos los periodos</option>'+opts.join('');
+     const nowY=new Date().getFullYear(),ytdVal='ytd-'+nowY,hasCurYear=Object.keys(meses).some(mk=>mk.startsWith(nowY+'-'));
+     ps.innerHTML='<option value="">Todos los periodos</option>'+(hasCurYear?`<option value="${ytdVal}">📅 Año a la fecha (${nowY})</option>`:'')+opts.join('');
      if([...ps.options].some(o=>o.value===prev))ps.value=prev;}
     const us=vv('f-us'),pv=vv('f-per'),rpts=(us?all.filter(r=>r.user_id===us):all).filter(r=>matchPer(r,pv));
     // Pendientes: las que te toca aprobar a ti, y aparte las que esperan al jefe inmediato o a Gerencia
@@ -1240,6 +1241,11 @@ const RES_OK=['enviado','aprobado_distrito','aprobado_general'];
 const mkOf=r=>`${r.period_year}-${String(r.period_month).padStart(2,'0')}`;
 function matchPer(r,pv){
   if(!pv)return true;
+  if(pv.startsWith('ytd-')){
+    const y=+pv.slice(4),now=new Date();
+    if(+r.period_year!==y)return false;
+    return y===now.getFullYear()?+r.period_month<=now.getMonth()+1:true;
+  }
   const[y,m,c]=pv.split('-');
   if(+r.period_year!==+y||+r.period_month!==+m)return false;
   if(!c)return true;
